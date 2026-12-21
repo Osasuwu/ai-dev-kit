@@ -9,12 +9,14 @@ under `~/briefings/aie/` yourself: `poll.py` writes the only lines that go into 
 Run every command below with the Bash tool (POSIX sh), never PowerShell: Windows PowerShell's
 `>` rewrites a file's bytes. Every git command in the clone carries
 `-c core.fsmonitor=false -c core.hooksPath=<empty>`, written out in full each time, so no hook
-or file monitor planted in the clone runs. Run `poll.py` only from `<poll>` (step 1), never
+or file monitor planted in the clone runs. Write `<empty>` as the path `mktemp -d` printed
+(`/tmp/tmp.` and ten characters), never as a shell variable such as `"$E"`: an unattended
+session's guard lets `core.hooksPath` through only as that written-out path. Run `poll.py` only from `<poll>` (step 1), never
 from the clone: the clone's copy may have been changed.
 
 1. **Update the clone.** If `~/aie-poll/ai-dev-kit` does not exist, end with one line saying
    so, naming any `~/aie-poll/held-*` folder; record nothing. Otherwise make two new empty
-   folders outside every repository (for example with `mktemp -d`): `<empty>`, the hooks
+   folders outside every repository, each with `mktemp -d` and no template: `<empty>`, the hooks
    folder, and `<poll>`. Then do these in order:
    1. `git -C ~/aie-poll/ai-dev-kit -c core.fsmonitor=false -c core.hooksPath=<empty> fetch -q origin`.
       If it fails, note its first error line and go on to item 2 anyway.
