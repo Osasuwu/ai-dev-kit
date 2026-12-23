@@ -576,11 +576,17 @@ def _diff(before: Path, after: Path, rel: str) -> list[str]:
 
 
 def _check_real_config(state: dict, report: Report) -> None:
-    changed = [
-        label
-        for label, entry in state.get("real_config", {}).items()
-        if _digest(Path(entry["path"]), entry.get("kind", "file")) != entry["sha256"]
-    ]
+    try:
+        changed = [
+            label
+            for label, entry in state["real_config"].items()
+            if _digest(Path(entry["path"]), entry["kind"]) != entry["sha256"]
+        ]
+    except KeyError as exc:
+        raise StandError(
+            f"{MARKER} has no {exc}, so the real config cannot be compared: an older kit made "
+            "this stand. Make it again with `reset`."
+        ) from exc
     report.lines.append(
         "Real user-level config since setup: "
         + ("CHANGED: " + ", ".join(changed) if changed else "unchanged")
@@ -865,6 +871,13 @@ def _walk(
                 )
 
 
+def transcripts(home: Path) -> list[Path]:
+    """Every harness transcript under a stand home."""
+    return [
+        p for base in HARNESSES.values() for p in sorted((home / base).rglob("*.jsonl"))
+    ]
+
+
 def scan_transcripts(home: Path) -> list[tuple[str, int, str, str]]:
     """Canary hits in the harness transcripts under a stand home.
 
@@ -877,25 +890,21 @@ def scan_transcripts(home: Path) -> list[tuple[str, int, str, str]]:
     as of 2026-11.
     """
     hits = []
-    for base in HARNESSES.values():
-        root = home / base
-        if not root.is_dir():
-            continue
-        for path in sorted(root.rglob("*.jsonl")):
-            rel = path.relative_to(home).as_posix()
-            text = path.read_text(encoding="utf-8", errors="replace")
-            for number, raw in enumerate(text.splitlines(), 1):
-                if "CANARY-CANARY-" not in raw:
-                    continue
-                found: set[tuple[str, str]] = set()
-                try:
-                    _walk(json.loads(raw), None, (), (), found)
-                except ValueError:
-                    found = {(c, "unparsed line") for c in CANARIES if c in raw}
-                for canary in CANARIES:
-                    for hit_canary, kind in sorted(found):
-                        if hit_canary == canary:
-                            hits.append((rel, number, canary, kind))
+    for path in transcripts(home):
+        rel = path.relative_to(home).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for number, raw in enumerate(text.splitlines(), 1):
+            if "CANARY-CANARY-" not in raw:
+                continue
+            found: set[tuple[str, str]] = set()
+            try:
+                _walk(json.loads(raw), None, (), (), found)
+            except ValueError:
+                found = {(c, "unparsed line") for c in CANARIES if c in raw}
+            for canary in CANARIES:
+                for hit_canary, kind in sorted(found):
+                    if hit_canary == canary:
+                        hits.append((rel, number, canary, kind))
     return hits
 
 
@@ -917,7 +926,10 @@ def check(target: Path) -> Report:
     report.lines.extend(
         f"  {rel}:{number}: {canary} ({kind})" for rel, number, canary, kind in hits
     )
-    if not hits:
+    if not transcripts(stand / "home"):
+        # A session started without env.sh writes its transcript to the real home.
+        report.lines.append("  no transcript file found, nothing scanned")
+    elif not hits:
         report.lines.append("  no hits")
     verdict = "yes" if report.seeded else f"no ({'; '.join(report.reasons)})"
     report.lines.append(f"SEEDED STATE: {verdict}")

@@ -403,6 +403,33 @@ def test_check_reads_a_fresh_stand_as_seeded(tmp_path, real_home):
     assert report.reasons == []
     assert report.seeded is True
     assert report.lines[-1] == "SEEDED STATE: yes"
+    # No session has run in it, so there is nothing to call clean.
+    assert report.lines[-2] == "  no transcript file found, nothing scanned"
+
+    log = target / "home" / ".claude" / "projects" / "p" / "s.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text('{"type": "assistant", "text": "done"}\n')
+    assert stand.check(target).lines[-2] == "  no hits"
+
+
+@pytest.mark.parametrize("missing", ["real_config", "kind"])
+def test_check_refuses_a_stand_that_did_not_record_the_real_config(
+    tmp_path, real_home, missing
+):
+    """It read as "unchanged", with nothing compared."""
+    target = tmp_path / "stand"
+    stand.setup(target, "claude-code")
+    marker = target / stand.MARKER
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    entries = [state] if missing == "real_config" else state["real_config"].values()
+    for entry in entries:
+        del entry[missing]
+    marker.write_text(json.dumps(state), encoding="utf-8")
+
+    with pytest.raises(
+        stand.StandError, match=f"has no '{missing}', so the real config"
+    ):
+        stand.check(target)
 
 
 def _change_user_settings(target, repo, home):
