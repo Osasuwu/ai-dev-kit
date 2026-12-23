@@ -529,6 +529,9 @@ def test_merge_writes_new_talks_with_derived_fields_only(tmp_path):
     [
         "not json",
         json.dumps({"type": "claim", "talk": "talk:b"}),
+        # Published with a null, and check_data.py passes a null text field.
+        json.dumps({**batch_claim("talk:b", "Another idea."), "area": None}),
+        json.dumps({**batch_talk("talk:c"), "gist": None}),
         # No talk record for its talk, published or in a batch: no grades to copy.
         json.dumps({"type": "claim", "talk": "talk:none", "claim": "Orphan idea."}),
     ],
@@ -559,6 +562,28 @@ def test_merge_writes_nothing_when_a_batch_line_is_bad(tmp_path, bad_line):
     after = (data / "claims.jsonl").read_bytes(), (data / "talks.jsonl").read_bytes()
     assert after == before
     assert not (tmp_path / "areas").exists()
+
+
+@pytest.mark.parametrize(
+    "gone", ["data/claims.jsonl", "data/talks.jsonl", "claims/batch-01.jsonl"]
+)
+def test_merge_writes_nothing_when_an_input_file_is_missing(tmp_path, capsys, gone):
+    """A failed extraction read as nothing new; a wrong --data restarted the ids at c0001."""
+    write_jsonl(tmp_path / "data" / "claims.jsonl", [CLAIM])
+    write_jsonl(tmp_path / "data" / "talks.jsonl", [TALK])
+    write_jsonl(tmp_path / "claims" / "batch-01.jsonl", [batch_talk("talk:b")])
+    (tmp_path / gone).unlink()
+    names = ("claims-dir", "claims"), ("data", "data"), ("areas-out", "areas")
+    code = load("merge_claims").main(
+        [arg for flag, folder in names for arg in (f"--{flag}", str(tmp_path / folder))]
+    )
+    shown = tmp_path / gone.replace("batch-01", "batch-*")
+    assert (code, capsys.readouterr().out) == (
+        1,
+        f"not found: {shown}; nothing written\n",
+    )
+    assert not (tmp_path / "areas").exists()
+    assert not (tmp_path / gone).exists()
 
 
 def test_merge_writes_area_inputs_for_new_claims_only(tmp_path):
@@ -627,6 +652,20 @@ def test_build_index_joins_merged_groups_and_drops_single_talk_clusters(tmp_path
     assert (d / "cluster-index.tsv").read_text(encoding="utf-8") == (
         "key\ttalks\ttitle\tidea\nM-01\t2\tjoined\tboth sides\n"
     )
+
+
+def test_build_index_fails_on_a_missing_merge_map_or_claim(tmp_path):
+    """Both were counted out: the index came out shorter or longer, with no word."""
+    d = clean_data_dir(tmp_path)
+    build = load("build_index").build
+    assert build(d) == ["key\ttalks\ttitle\tidea"]
+    write_jsonl(d / "claims.jsonl", [{**CLAIM, "cid": "c0002"}])
+    with pytest.raises(KeyError, match="c0001"):
+        build(d)
+    write_jsonl(d / "claims.jsonl", [CLAIM])
+    (d / "merge-map.json").unlink()
+    with pytest.raises(FileNotFoundError, match="merge-map.json"):
+        build(d)
 
 
 def test_build_index_is_not_stale_against_the_published_data(tmp_path):

@@ -6,7 +6,8 @@ variable set from a file outside the repo here), and scans what the push sends a
 does not have yet:
 
 - the added lines of every new commit (each commit, so a literal added and then removed
-  inside the same push still blocks, since both commits are sent),
+  inside the same push still blocks, since both commits are sent); a UTF-16 file a commit
+  touches is read whole, since its diff is no text,
 - the names of the files those commits touch,
 - every new commit message,
 - the name and message of a pushed annotated tag, and the pushed ref names.
@@ -80,7 +81,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scrub_personal_literals import (  # noqa: E402
     LITERALS_ENV_VAR,
     compile_literal_matcher,
+    decode_text,
+    is_utf16,
     literals_from_env,
+    matchable,
 )
 
 PREFIX = "pre-push leak gate"
@@ -91,7 +95,7 @@ class GitError(Exception):
     pass
 
 
-def git(*args: str, check: bool = True) -> str:
+def git_bytes(*args: str, check: bool = True) -> bytes:
     result = subprocess.run(
         ["git", "-c", "core.quotepath=off", *args],
         capture_output=True,
@@ -100,7 +104,11 @@ def git(*args: str, check: bool = True) -> str:
         raise GitError(
             f"git {args[0]} failed: {result.stderr.decode('utf-8', 'replace').strip()}"
         )
-    return result.stdout.decode("utf-8", errors="replace")
+    return result.stdout
+
+
+def git(*args: str, check: bool = True) -> str:
+    return git_bytes(*args, check=check).decode("utf-8", errors="replace")
 
 
 def is_zero(sha: str) -> bool:
@@ -203,7 +211,16 @@ class Scan:
             if name and self.hit(name):
                 self.add(f"commit {short}", "file name")
         diff = git("diff", "-p", "--text", *diff_opts, base, commit)
-        for path, line in added_lines_by_file(diff):
+        added = added_lines_by_file(diff)
+        if "\0" in diff:
+            listing = ["--name-only", "-z", "--diff-filter=d", "--ignore-submodules"]
+            for name in git("diff", *listing, *diff_opts, base, commit).split("\0"):
+                blob = (
+                    git_bytes("cat-file", "blob", f"{commit}:{name}") if name else b""
+                )
+                if is_utf16(blob):
+                    added += [(name, line) for line in decode_text(blob).splitlines()]
+        for path, line in added:
             if self.hit(line):
                 self.add(f"commit {short}", f"added content in {self.shown(path)}")
 
@@ -232,7 +249,7 @@ def load_literals(consequence: str):
             f"per line) from the list kept outside the repo. Nothing was checked{consequence}.",
             file=sys.stderr,
         )
-    return literals, matcher
+    return matchable(literals), matcher
 
 
 def report_findings(scan: Scan, where: str) -> None:

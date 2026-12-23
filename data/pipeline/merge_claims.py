@@ -21,9 +21,12 @@ with no talk record are counted: talks whose source had no text, which the next 
 again, plus any extraction missed.
 
 A batch line that is not JSON, a record without its `type` and the string fields it needs
-(`talk`; a claim also `claim`), or a claim whose talk has no talk record (published or in a
-batch) is a bad line: the merge writes nothing and exits 1. An area becomes a file name of
-lower-case letters, digits and dashes only, so no area writes outside --areas-out.
+(a talk `talk`, `gist`, `audience`; a claim `talk`, `claim`, `kind`, `evidence`, `area`, `search`), or
+a claim whose talk has no talk record (published or in a batch) is a bad line: the merge writes
+nothing and exits 1. So it does when the claims dir has no batch file or the data dir lacks one of
+the two published files: a wrong path would read as nothing new, or restart the ids. An area
+becomes a file name of lower-case letters, digits and dashes only, so no area writes outside
+--areas-out.
 """
 
 from __future__ import annotations
@@ -36,11 +39,14 @@ from pathlib import Path
 
 CLAIM_FIELDS = ("talk", "claim", "kind", "evidence", "depth", "area", "search")
 TALK_FIELDS = ("gist", "quality", "pitch", "audience")
+# The string fields a batch record needs. check_data.py checks the grades, not these.
+NEEDS = {
+    "talk": ("talk", "gist", "audience"),
+    "claim": ("talk", "claim", "kind", "evidence", "area", "search"),
+}
 
 
 def read_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x]
 
 
@@ -71,7 +77,7 @@ def read_batches(claims_dir: Path) -> tuple[dict, list, list]:
                 bad.append(f"{p.name}:{n}")
                 continue
             kind = rec.get("type") if isinstance(rec, dict) else None
-            needs = {"talk": ("talk",), "claim": ("talk", "claim")}.get(kind)
+            needs = NEEDS.get(kind)
             if needs is None or not all(isinstance(rec.get(k), str) for k in needs):
                 bad.append(f"{p.name}:{n}")
             elif kind == "talk":
@@ -151,13 +157,20 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--index", type=Path)
     args = ap.parse_args(argv)
 
+    published = [args.data / "claims.jsonl", args.data / "talks.jsonl"]
+    absent = [str(p) for p in published if not p.is_file()]
+    if not any(args.claims_dir.glob("batch-*.jsonl")):
+        absent.append(str(args.claims_dir / "batch-*.jsonl"))
+    if absent:
+        print(f"not found: {', '.join(absent)}; nothing written")
+        return 1
+
     claims, talks, added, bad = merge(args.data, args.claims_dir)
     if bad:
         # Writing now would publish the good lines, and a rerun after the fix would then
         # see them as published and leave them out of the clustering input.
         print(f"bad lines {len(bad)}: {', '.join(bad)}; nothing written")
         return 1
-    args.data.mkdir(parents=True, exist_ok=True)
     # The area files go first: they are scratch, so a failure there leaves data/ unchanged.
     write_areas(args.areas_out, added)
     write_jsonl(args.data / "claims.jsonl", claims)

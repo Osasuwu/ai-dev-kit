@@ -161,6 +161,26 @@ def test_clean_run_reports_how_many_literals_it_checked(tmp_path):
     assert "alice@example.com" not in output
 
 
+def test_clean_run_names_the_entries_it_could_not_check(tmp_path):
+    (tmp_path / "notes.txt").write_text("nothing here\n", encoding="utf-8")
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert run(["alice@example.com", "---"], tmp_path) == 0
+    assert buf.getvalue() == (
+        "Scrub clean — checked 1 literal(s) (1 skipped: no letter or digit); "
+        "none found in the tree.\n"
+    )
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+def test_find_literal_hits_reads_the_encodings_powershell_writes(
+    tmp_path: Path, encoding
+):
+    (tmp_path / "notes.txt").write_bytes("mail alice@example.com\n".encode(encoding))
+    (tmp_path / "clean.txt").write_bytes("mail nobody\n".encode(encoding))
+    assert find_literal_hits(["alice@example.com"], tmp_path) == ["notes.txt"]
+
+
 # --- AC3: job output never contains the matched literal, only the file path ------------------
 
 
