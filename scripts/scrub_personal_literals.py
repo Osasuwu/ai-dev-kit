@@ -39,8 +39,9 @@ Install (a step in a CI job, Python 3.12):
 Check:
 
 - A run that checked something ends ``Scrub clean — checked N literal(s); none found in the
-  tree.`` (N = secret lines that are neither blank nor ``#`` comments). An older line without a count proves nothing: it
-  printed with no list at all.
+  tree.`` (N = secret lines that are neither blank nor ``#`` comments). An entry with no letter or
+  digit is not checked; the line then says how many were skipped. An older line without a
+  count proves nothing: it printed with no list at all.
 - With no list the step fails with "No personal literals configured…"; expected on an unedited
   fork pull request.
 - Never plant a real entry: the branch is public once pushed. Add a random canary
@@ -50,6 +51,7 @@ Check:
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import re
@@ -97,6 +99,21 @@ def literal_words(literal: str) -> list[str]:
     return words
 
 
+def matchable(literals: list[str]) -> list[str]:
+    """The entries a pattern can be made of: those with a letter or a digit."""
+    return [entry for entry in literals if any(ch.isalnum() for ch in entry)]
+
+
+def is_utf16(data: bytes) -> bool:
+    return data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+
+
+def decode_text(data: bytes) -> str:
+    """A file's text. UTF-16 is known by its BOM: Windows PowerShell 5.1 writes it on `>`, and
+    read as UTF-8 no literal in it matches."""
+    return data.decode("utf-16" if is_utf16(data) else "utf-8", errors="ignore")
+
+
 def compile_literal_matcher(literals: list[str]) -> re.Pattern[str] | None:
     """One case-insensitive pattern matching every literal in any of its variants.
 
@@ -105,12 +122,10 @@ def compile_literal_matcher(literals: list[str]) -> re.Pattern[str] | None:
     Returns None when nothing is left to match; callers must treat that as "no list", never
     as "clean".
     """
-    alternatives = []
-    for literal in literals:
-        words = literal_words(literal)
-        if not any(ch.isalnum() for ch in "".join(words)):
-            continue
-        alternatives.append(_BETWEEN_WORDS.join(re.escape(w) for w in words))
+    alternatives = [
+        _BETWEEN_WORDS.join(re.escape(w) for w in literal_words(literal))
+        for literal in matchable(literals)
+    ]
     if not alternatives:
         return None
     return re.compile("|".join(f"(?:{a})" for a in alternatives), re.IGNORECASE)
@@ -130,8 +145,7 @@ def find_literal_hits(literals: list[str], root: Path) -> list[str]:
             if matcher.search(relative):
                 hits.add(relative)
                 continue
-            content = file_path.read_text(encoding="utf-8", errors="ignore")
-            if matcher.search(content):
+            if matcher.search(decode_text(file_path.read_bytes())):
                 hits.add(relative)
     return sorted(hits)
 
@@ -168,7 +182,10 @@ def run(literals: list[str], root: Path) -> int:
         for path in hits:
             print(f"  {display_path(path, matcher)}")
         return 1
-    print(f"Scrub clean — checked {len(literals)} literal(s); none found in the tree.")
+    checked = len(matchable(literals))
+    skipped = len(literals) - checked
+    note = f" ({skipped} skipped: no letter or digit)" if skipped else ""
+    print(f"Scrub clean — checked {checked} literal(s){note}; none found in the tree.")
     return 0
 
 

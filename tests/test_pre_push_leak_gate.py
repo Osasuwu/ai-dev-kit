@@ -133,6 +133,15 @@ def test_variant_in_added_content_blocks_the_push(repo: Path, variant: str):
     _assert_no_literal_in(output)
 
 
+def test_literal_in_a_utf16_file_blocks_the_push(repo: Path):
+    """git's diff of UTF-16 text holds NUL bytes between the letters, so no line matched."""
+    (repo / "my notes.txt").write_bytes(f"owner is {FAKE_LITERAL}\n".encode("utf-16"))
+    _commit(repo, {"clean.md": "clean\n"})
+    result = _run_gate(repo, _push_line(repo))
+    assert result.returncode == 1
+    assert "added content in my notes.txt" in result.stderr
+
+
 def test_literal_only_in_commit_message_blocks_the_push(repo: Path):
     _commit(repo, {"notes.md": "nothing private\n"}, message="fix for zorblax-quint")
     result = _run_gate(repo, _push_line(repo))
@@ -196,6 +205,13 @@ def test_clean_push_passes_and_says_what_it_checked(repo: Path):
         "pre-push leak gate: clean - checked 2 literal(s) across 2 new commit(s) in 1 pushed "
         "ref(s).\n"
     )
+
+
+def test_clean_push_counts_only_the_entries_it_could_match(repo: Path):
+    _commit(repo, {"notes.md": "nothing\n"})
+    result = _run_gate(repo, _push_line(repo), literals=f"{FAKE_LITERAL}\n---\n")
+    assert result.returncode == 0
+    assert "clean - checked 1 literal(s) across 1 new commit(s)" in result.stderr
 
 
 def test_removing_a_literal_that_is_already_public_is_not_blocked(repo: Path):
